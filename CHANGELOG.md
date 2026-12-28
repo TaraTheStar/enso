@@ -4,6 +4,28 @@ All notable changes to ensō are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v2.13.5] - 2026-12-27
+
+### Security
+
+- **Dependencies:** `mcp-go` 1.4.0 → 1.10.0 clears GO-2026-6911 (SSRF and
+  credential leak through unvalidated redirects), `x/net` 0.62.0 → 0.65.0
+  clears GO-2026-7051 and GO-2026-7052, and `x/crypto` 0.58.0 → 0.62.0
+  clears GO-2026-5932.
+- **Release binaries are built with Go 1.26.12**, up from 1.26.10, which
+  closes GO-2026-6859, GO-2026-7037, GO-2026-7039 and GO-2026-7049 in the
+  standard library, and its bundled copies of the two `x/net` advisories.
+
+### Changed
+
+- **A session database written by a newer ensō is refused** at start-up
+  and left untouched, where an older build used to run against a schema it
+  did not know. This only matters when downgrading.
+- Dependencies: azoth 1.1.7 → 1.2.0, `bubbletea/v2` 2.4.1, `glamour/v2`
+  2.1.0, `lipgloss/v2` 2.1.1, `x/ansi` 0.12.1, `x/sys` 0.51.0,
+  `doublestar/v4` 4.10.7, and the cloud SDK and other transitive bumps
+  collected by Dependabot.
+
 ## [v2.13.4] - 2026-10-31
 
 ### Changed
@@ -860,6 +882,7 @@ First public release.
 - **Private vulnerability reporting** via GitHub Security Advisories (see
   [`SECURITY.md`](SECURITY.md)).
 
+[v2.13.5]: https://github.com/TaraTheStar/enso/compare/v2.13.4...v2.13.5
 [v2.13.4]: https://github.com/TaraTheStar/enso/compare/v2.13.3...v2.13.4
 [v2.13.3]: https://github.com/TaraTheStar/enso/compare/v2.13.2...v2.13.3
 [v2.13.2]: https://github.com/TaraTheStar/enso/compare/v2.13.1...v2.13.2
