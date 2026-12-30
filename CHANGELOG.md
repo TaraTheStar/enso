@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A resumed session has its system prompt.** It was only built for new
+  sessions, so after `--continue`, `--resume` or `--session` the model ran
+  without ensō's instructions, `ENSO.md` or the environment notes.
 - **Auto-compaction fires.** The worker process that runs the agent, on
   every backend, was never told the provider's `context_window`,
   `max_tokens` or `compaction_budget`, so it never auto-compacted and
