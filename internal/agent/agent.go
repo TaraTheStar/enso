@@ -677,7 +677,8 @@ func normalizeWriter(w tools.SessionWriter) tools.SessionWriter {
 }
 
 // New creates an Agent with a system prompt built from the three-tier loader.
-// If cfg.History is non-empty it is used verbatim (e.g. when resuming).
+// A cfg.History that already starts with a system message is used verbatim;
+// otherwise (a resumed session) the prompt is built and put in front of it.
 func New(cfg Config) (*Agent, error) {
 	if len(cfg.Providers) == 0 {
 		return nil, fmt.Errorf("agent: at least one provider required")
@@ -712,8 +713,11 @@ func New(cfg Config) (*Agent, error) {
 
 	provCtx := providerContext(cfg.Providers, defaultName)
 
+	// Sessions don't persist the system prompt, so a resumed history arrives
+	// without one. Building it afresh also picks up edited instructions.
 	history := cfg.History
-	if len(history) == 0 {
+	usageShift := 0
+	if len(history) == 0 || history[0].Role != "system" {
 		systemPrompt, err := instructions.BuildSystemPrompt(cfg.Cwd, provCtx)
 		if err != nil {
 			return nil, fmt.Errorf("build system prompt: %w", err)
@@ -730,7 +734,8 @@ func New(cfg Config) (*Agent, error) {
 		if extra := strings.TrimSpace(cfg.ExtraSystemPrompt); extra != "" {
 			systemPrompt = systemPrompt + "\n\n" + extra
 		}
-		history = []llm.Message{{Role: "system", Content: systemPrompt}}
+		history = append([]llm.Message{{Role: "system", Content: systemPrompt}}, history...)
+		usageShift = 1
 	}
 
 	defaultProvider := cfg.Providers[defaultName]
@@ -810,8 +815,8 @@ func New(cfg Config) (*Agent, error) {
 	// new turn.
 	mu := map[int]llm.MessageUsage{}
 	for k, v := range cfg.MessageUsage {
-		if k >= 0 && k < len(history) {
-			mu[k] = v
+		if i := k + usageShift; k >= 0 && i < len(history) {
+			mu[i] = v
 		}
 	}
 
