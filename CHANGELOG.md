@@ -4,6 +4,15 @@ All notable changes to ensō are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **BusyBox `wget` works on https URLs in a sealed box.** The egress proxy
+  took its half-closed connection for a disconnect and answered 502 for
+  every host. Such requests are also now gated on port 443, the port they
+  dial, instead of 80.
+
 ## [v2.13.5] - 2026-12-27
 
 ### Security

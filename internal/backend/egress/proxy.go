@@ -32,7 +32,8 @@ import (
 	"github.com/TaraTheStar/azoth/netsec"
 )
 
-// tunnelIdleTimeout caps how long a CONNECT tunnel may sit with NO bytes
+// tunnelIdleTimeout caps how long a CONNECT tunnel (or a forwarded
+// absolute-form request) may sit with NO bytes
 // flowing in either direction before the proxy tears it down. Active
 // transfers refresh the deadline on every read, so healthy downloads and
 // streams are unaffected; the bound exists so a tunnel whose endpoints
@@ -289,12 +290,26 @@ func (p *Proxy) handle(w http.ResponseWriter, r *http.Request) {
 		p.handleConnect(w, r)
 		return
 	}
-	// Plain HTTP: Host carries the target; default port 80.
+	// Absolute-form request: Host carries the target. Some clients (BusyBox
+	// wget) send https URLs this way instead of using CONNECT, so the default
+	// port follows the scheme — the gate must judge the port really dialed.
 	target := r.Host
 	if !strings.Contains(target, ":") {
-		target += ":80"
+		if r.URL.Scheme == "https" {
+			target += ":443"
+		} else {
+			target += ":80"
+		}
 	}
-	if !p.gate(r.Context(), target) {
+	// net/http cancels r.Context() on EOF from the client, but EOF may only
+	// be a half-close: request sent, still reading the response. The two look
+	// the same from here, so forward on a detached context and let the idle
+	// bound reclaim requests whose client is really gone.
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(r.Context()))
+	defer cancel(nil)
+	idle := time.AfterFunc(tunnelIdleTimeout, func() { cancel(errIdle) })
+	defer idle.Stop()
+	if !p.gate(ctx, target) {
 		http.Error(w, "egress denied: "+target+" not on the task allowlist", http.StatusForbidden)
 		return
 	}
@@ -305,10 +320,18 @@ func (p *Proxy) handle(w http.ResponseWriter, r *http.Request) {
 	// response misaligns, the client waits and cancels, and RoundTrip
 	// surfaces it as "context canceled". Let net/http frame each hop.
 	stripHopByHop(r.Header)
+	r = r.WithContext(ctx)
 	r.RequestURI = ""
+	if r.Body != nil && r.Body != http.NoBody {
+		r.Body = &activeBody{ReadCloser: r.Body, idle: idle}
+	}
+	idle.Reset(tunnelIdleTimeout)
 	resp, err := p.tr.RoundTrip(r)
 	if err != nil {
-		p.logUpstreamErr("HTTP", target, r.Context(), err)
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
+		slog.Warn("egress proxy 502", "method", "HTTP", "target", target, "err", err)
 		http.Error(w, "egress: "+err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -320,7 +343,26 @@ func (p *Proxy) handle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	_, _ = io.Copy(w, &activeBody{ReadCloser: resp.Body, idle: idle})
+}
+
+// errIdle is the cancellation cause when a forwarded request sees no
+// traffic for tunnelIdleTimeout.
+var errIdle = errors.New("no traffic before the idle timeout")
+
+// activeBody pushes the idle deadline back on every read, so only a stalled
+// transfer is cut off, never a long one.
+type activeBody struct {
+	io.ReadCloser
+	idle *time.Timer
+}
+
+func (b *activeBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.idle.Reset(tunnelIdleTimeout)
+	}
+	return n, err
 }
 
 // hopByHopHeaders are connection-scoped headers a forwarding proxy must
@@ -346,18 +388,18 @@ func stripHopByHop(h http.Header) {
 	}
 }
 
-// logUpstreamErr records a forwarding failure, distinguishing a real
+// logUpstreamErr records a CONNECT dial failure, distinguishing a real
 // gateway failure (upstream unreachable → a genuine 502 worth a WARN) from
 // the client having closed the request before the upstream answered
 // (context canceled → not our fault, logged at debug so it stops masquerading
 // as a 502 in the logs).
-func (p *Proxy) logUpstreamErr(method, target string, ctx context.Context, err error) {
+func (p *Proxy) logUpstreamErr(target string, ctx context.Context, err error) {
 	if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 		slog.Debug("egress: client closed request before upstream responded",
-			"method", method, "target", target)
+			"method", "CONNECT", "target", target)
 		return
 	}
-	slog.Warn("egress proxy 502", "method", method, "target", target, "err", err)
+	slog.Warn("egress proxy 502", "method", "CONNECT", "target", target, "err", err)
 }
 
 func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
@@ -368,7 +410,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	dst, err := p.safeDial(r.Context(), "tcp", target)
 	if err != nil {
-		p.logUpstreamErr("CONNECT", target, r.Context(), err)
+		p.logUpstreamErr(target, r.Context(), err)
 		http.Error(w, "egress: "+err.Error(), http.StatusBadGateway)
 		return
 	}
