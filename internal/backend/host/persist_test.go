@@ -56,6 +56,10 @@ func TestSessionPersistEnvelopesLandInHostStore(t *testing.T) {
 	// gate holds the worker before the failure leg so the test can first
 	// observe the happy-path rows and then kill the store.
 	gate := make(chan struct{})
+	prefix, err := session.MarshalHistory([]llm.Message{{Role: "assistant", Content: "summary", Synthetic: true}})
+	if err != nil {
+		t.Fatalf("marshal prefix: %v", err)
+	}
 	agentFn := func(ctx context.Context, _ backend.TaskSpec, ch backend.Channel) error {
 		send := func(kind backend.MsgKind, v any) error {
 			body, err := backend.NewBody(v)
@@ -77,6 +81,7 @@ func TestSessionPersistEnvelopesLandInHostStore(t *testing.T) {
 			// message (seq 3), not the top-level cursor.
 			{backend.MsgPersistMessage, wire.PersistMessage{Msg: llm.Message{Role: "assistant", Content: "sub work"}, AgentID: "sub1"}},
 			{backend.MsgPersistMessageUsage, wire.PersistMessageUsage{Usage: usageSub, AgentID: "sub1"}},
+			{backend.MsgPersistCompaction, wire.PersistCompaction{Prefix: prefix, Kept: 1}},
 			{backend.MsgPersistToolCall, wire.PersistToolCall{
 				CallID: "c1", Name: "bash", Args: map[string]any{"cmd": "ls"},
 				LLMOutput: "out", FullOutput: "full", Status: "ok",
@@ -126,6 +131,13 @@ func TestSessionPersistEnvelopesLandInHostStore(t *testing.T) {
 			t.Fatal("timed out waiting for the persisted tool call to land")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	st, err := session.Load(store, sid)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(st.History) != 2 || st.History[0].Content != "summary" || !st.History[0].Synthetic || st.History[1].Content != "hello" {
+		t.Errorf("compaction not applied: %+v", st.History)
 	}
 
 	// Kill the store so the next AppendMessage fails, then release the

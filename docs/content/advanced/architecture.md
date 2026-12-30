@@ -112,15 +112,18 @@ This is the only thing that lets `kill -9` mid-call resume cleanly.
 
 ## Auto-compaction
 
-When a session's estimated token count crosses 60% of the provider's
-`context_window`, ensō runs a one-shot non-streaming chat to summarise
-the older history, replaces those messages with a single synthetic
-summary, and continues. Compaction always splits at a tool-call
-boundary so partial tool sequences don't get orphaned.
+Before each model call ensō compares the prompt size with an input
+budget: the provider's `compaction_budget`, or `context_window` less
+`max_tokens` and a safety margin. Over budget, it first replaces stale
+tool results with short stubs. If that isn't enough, a one-shot chat
+summarises the older history and a single synthetic summary takes its
+place. The cut never separates a tool call from its result, and moves
+inside the current turn when that turn alone is too large.
 
-The trigger is conservative — 60% leaves headroom for the summary
-itself plus the upcoming response. Adjust by tuning `context_window`
-(setting it lower triggers compaction sooner).
+The summary is saved next to the full history, not over it. A resumed or
+forked session gives the model the summary and the messages after it,
+while scrollback, transcripts, search and `/rewind` still use every
+message. Rewinding to a point the summary covers discards the summary.
 
 ## Soak-test risks
 

@@ -748,6 +748,23 @@ func (s *Session) loop(ctx context.Context, ready chan<- error) {
 				}
 			}
 
+		case backend.MsgPersistCompaction:
+			if s.writer != nil {
+				var pc wire.PersistCompaction
+				if err := json.Unmarshal(env.Body, &pc); err != nil {
+					slog.Warn("host: persist compaction: decode failed", "err", err)
+					break
+				}
+				prefix, err := session.UnmarshalHistory(pc.Prefix)
+				if err != nil {
+					slog.Warn("host: persist compaction: decode failed", "err", err)
+					break
+				}
+				if err := s.writer.AppendCompaction(prefix, pc.Kept); err != nil {
+					slog.Warn("host: persist compaction failed", "err", err)
+				}
+			}
+
 		case backend.MsgCheckpoint:
 			// An isolated worker just persisted a genuine user turn and
 			// asked us to snapshot the overlay it's working in. Use OUR

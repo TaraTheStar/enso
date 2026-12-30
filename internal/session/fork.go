@@ -92,6 +92,7 @@ func ForkAt(s *Store, srcID string, maxSeq int) (string, error) {
 	defer insert.Close()
 
 	newSeq := 0
+	seqMap := map[int]int{}
 	for rows.Next() {
 		var srcSeq, synthetic, ignored int
 		var role, content, toolCallID, name, toolCalls, reasoning string
@@ -99,12 +100,35 @@ func ForkAt(s *Store, srcID string, maxSeq int) (string, error) {
 			return "", fmt.Errorf("fork: scan: %w", err)
 		}
 		newSeq++
+		seqMap[srcSeq] = newSeq
 		if _, err := insert.Exec(newID, newSeq, role, content, toolCallID, name, toolCalls, synthetic, ignored, reasoning); err != nil {
 			return "", fmt.Errorf("fork: insert message: %w", err)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return "", fmt.Errorf("fork: iterate: %w", err)
+	}
+
+	// The latest compaction that fits inside the copied prefix comes along,
+	// so a fork of a long session doesn't start over its context limit.
+	var through int
+	var prefix string
+	err = tx.QueryRow(
+		`SELECT through_seq, prefix FROM compactions
+		 WHERE session_id = ?1 AND (?2 < 0 OR through_seq <= ?2)
+		 ORDER BY through_seq DESC LIMIT 1`, srcID, maxSeq,
+	).Scan(&through, &prefix)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return "", fmt.Errorf("fork: load compaction: %w", err)
+	default:
+		if _, err := tx.Exec(
+			`INSERT INTO compactions(session_id, through_seq, at_seq, prefix, created_at) VALUES(?,?,?,?,?)`,
+			newID, seqMap[through], newSeq, prefix, now,
+		); err != nil {
+			return "", fmt.Errorf("fork: copy compaction: %w", err)
+		}
 	}
 
 	if err := tx.Commit(); err != nil {

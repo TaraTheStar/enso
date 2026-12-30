@@ -315,7 +315,8 @@ func snapshotsWhere(db *sql.DB, sessionID, whereTail string, args ...any) ([]str
 }
 
 // TruncateAfter deletes every top-level and sub-agent message with
-// seq > maxSeq in the session, plus their usage rows, rewinding the
+// seq > maxSeq in the session, plus their usage rows and any compaction
+// that covers them, rewinding the
 // persisted conversation to maxSeq. The tool_calls and events audit
 // logs (independent seq spaces, never loaded into resume history) are
 // left intact. After a truncate a fresh AttachWriter re-seeds the
@@ -337,6 +338,17 @@ func TruncateAfter(s *Store, sessionID string, maxSeq int) error {
 		`DELETE FROM messages WHERE session_id = ? AND seq > ?`, sessionID, maxSeq,
 	); err != nil {
 		return fmt.Errorf("truncate messages: %w", err)
+	}
+	// An earlier compaction still describes messages that survive.
+	if _, err := tx.Exec(
+		`DELETE FROM compactions WHERE session_id = ? AND through_seq > ?`, sessionID, maxSeq,
+	); err != nil {
+		return fmt.Errorf("truncate compactions: %w", err)
+	}
+	if _, err := tx.Exec(
+		`UPDATE compactions SET at_seq = MIN(at_seq, ?) WHERE session_id = ?`, maxSeq, sessionID,
+	); err != nil {
+		return fmt.Errorf("truncate compactions: %w", err)
 	}
 	if _, err := tx.Exec(
 		`UPDATE sessions SET updated_at = ? WHERE id = ?`, time.Now().Unix(), sessionID,

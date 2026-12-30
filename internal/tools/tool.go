@@ -379,5 +379,8 @@ type SessionWriter interface {
 	AppendMessage(msg llm.Message, agentID string) (int, error)
 	AppendMessageUsage(seq int, usage llm.MessageUsage, agentID string) error
 	AppendToolCall(callID, name string, args map[string]any, llmOutput, fullOutput, status string) error
+	// AppendCompaction records that prefix replaced every top-level message
+	// except the newest `kept` in the model's context.
+	AppendCompaction(prefix []llm.Message, kept int) error
 	SessionID() string
 }

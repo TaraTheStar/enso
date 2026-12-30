@@ -6,6 +6,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Compactions are saved with the session.** Resuming or forking a
+  compacted session continues from its summary and recent messages instead
+  of the full history, which could start over the context limit and need
+  summarising again. The full history is kept, so scrollback, transcripts,
+  search and `/rewind` are unchanged. This upgrades the session database;
+  older versions of ensō will refuse to open it.
+
 ### Fixed
 
 - **A resumed session has its system prompt.** It was only built for new

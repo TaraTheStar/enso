@@ -23,6 +23,8 @@ func (w *seqWriter) AppendMessage(msg llm.Message, agentID string) (int, error) 
 	w.seq++
 	return w.seq, nil
 }
+func (w *seqWriter) AppendCompaction([]llm.Message, int) error { return nil }
+
 func (w *seqWriter) AppendMessageUsage(seq int, usage llm.MessageUsage, agentID string) error {
 	return nil
 }

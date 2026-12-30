@@ -10,6 +10,7 @@ import (
 	"github.com/TaraTheStar/azoth/llm"
 	"github.com/TaraTheStar/enso/v2/internal/backend"
 	"github.com/TaraTheStar/enso/v2/internal/backend/wire"
+	"github.com/TaraTheStar/enso/v2/internal/session"
 )
 
 // These tests cover the worker leg of isolated-mode session persistence:
@@ -110,6 +111,17 @@ func TestRemoteWriter_PersistEnvelopes(t *testing.T) {
 	}
 	if pu.Usage != usage || pu.AgentID != "sub1" {
 		t.Fatalf("persist usage body = %+v, want %+v for sub1", pu, usage)
+	}
+
+	if err := rw.AppendCompaction([]llm.Message{{Role: "assistant", Content: "sum", Synthetic: true}}, 3); err != nil {
+		t.Fatalf("AppendCompaction: %v", err)
+	}
+	var pc wire.PersistCompaction
+	if err := json.Unmarshal(next(backend.MsgPersistCompaction).Body, &pc); err != nil {
+		t.Fatalf("decode persist compaction: %v", err)
+	}
+	if h, err := session.UnmarshalHistory(pc.Prefix); err != nil || pc.Kept != 3 || len(h) != 1 || !h[0].Synthetic {
+		t.Fatalf("persist compaction = %+v, %v (kept %d)", h, err, pc.Kept)
 	}
 
 	// 4) Tool call → MsgPersistToolCall with every field intact.

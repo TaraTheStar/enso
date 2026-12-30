@@ -7,14 +7,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"sort"
 
 	"github.com/TaraTheStar/azoth/llm"
 )
 
 // State is the result of resuming a session.
 type State struct {
-	Info        SessionInfo
-	History     []llm.Message
+	Info SessionInfo
+	// History is what the model resumes from: the latest compaction, if
+	// any, followed by the messages after it.
+	History []llm.Message
+	// Transcript is every top-level message, for showing to the user.
+	Transcript  []llm.Message
 	Interrupted bool // true if the last assistant turn left tool_calls without matching tool messages
 	// MessageUsage carries provider-reported usage for each persisted
 	// assistant message, keyed by post-backfill History index. Empty
@@ -57,7 +63,7 @@ func Load(s *Store, sessionID string) (*State, error) {
 	// resumed conversation isn't polluted with workflow / spawn_agent
 	// transcripts. Use LoadAgentTranscript for those.
 	rows, err := s.DB.Query(
-		`SELECT role, content, tool_call_id, name, tool_calls, synthetic, ignored, reasoning
+		`SELECT seq, role, content, tool_call_id, name, tool_calls, synthetic, ignored, reasoning
 		 FROM messages WHERE session_id = ? AND agent_id = '' ORDER BY seq ASC`, sessionID,
 	)
 	if err != nil {
@@ -66,11 +72,12 @@ func Load(s *Store, sessionID string) (*State, error) {
 	defer rows.Close()
 
 	var history []llm.Message
+	var seqs []int
 	for rows.Next() {
 		var m llm.Message
 		var toolCallsJSON string
-		var synthetic, ignored int
-		if err := rows.Scan(&m.Role, &m.Content, &m.ToolCallID, &m.Name, &toolCallsJSON,
+		var msgSeq, synthetic, ignored int
+		if err := rows.Scan(&msgSeq, &m.Role, &m.Content, &m.ToolCallID, &m.Name, &toolCallsJSON,
 			&synthetic, &ignored, &m.Reasoning); err != nil {
 			return nil, fmt.Errorf("scan message: %w", err)
 		}
@@ -82,35 +89,52 @@ func Load(s *Store, sessionID string) (*State, error) {
 		m.Synthetic = synthetic != 0
 		m.Ignored = ignored != 0
 		history = append(history, m)
+		seqs = append(seqs, msgSeq)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate messages: %w", err)
 	}
 
-	state := &State{Info: info, History: history}
+	comp, err := latestCompaction(s, sessionID)
+	if err != nil {
+		// The full history is still there; the agent can compact it again.
+		slog.Warn("session: ignoring unreadable compaction", "session", sessionID, "err", err)
+		comp = nil
+	}
+	state := &State{Info: info}
+	usageAfter := 0
+	tail, tailSeqs := history, seqs
+	if comp != nil {
+		n := sort.SearchInts(seqs, comp.throughSeq+1)
+		tail, tailSeqs = history[n:], seqs[n:]
+		state.History = comp.prefix
+		usageAfter = comp.atSeq
+	}
 
 	// Detect interruption: any tool_call without a matching tool message after it.
-	state.History, state.Interrupted = backfillInterrupted(state.History)
+	state.Transcript, _ = backfillInterrupted(history)
+	patched, interrupted := backfillInterrupted(tail)
+	state.Interrupted = interrupted
 
-	// Build a post-backfill seq → History-index map so usage rows
-	// (keyed by seq) can be translated to the in-memory History
-	// indices the agent uses. Synthetic interrupted-tool rows have
-	// no seq; skip them while assigning.
-	seqToIdx := make(map[int]int, len(state.History))
-	seq := 0
-	for i, m := range state.History {
+	// Map seq → History index so usage rows (keyed by seq) can be
+	// translated to the in-memory indices the agent uses. Synthetic
+	// interrupted-tool rows have no seq; skip them while assigning.
+	seqToIdx := make(map[int]int, len(tailSeqs))
+	next := 0
+	for i, m := range patched {
 		if m.Role == "tool" && m.Content == syntheticInterruptedContent {
 			continue
 		}
-		seq++
-		seqToIdx[seq] = i
+		seqToIdx[tailSeqs[next]] = len(state.History) + i
+		next++
 	}
+	state.History = append(state.History, patched...)
 
 	usageRows, err := s.DB.Query(
 		`SELECT seq, input_tokens, output_tokens, cache_read_tokens,
 		        cache_write_tokens, reasoning_tokens, total_tokens
-		 FROM message_usage WHERE session_id = ? AND agent_id = ''
-		 ORDER BY seq ASC`, sessionID,
+		 FROM message_usage WHERE session_id = ? AND agent_id = '' AND seq > ?
+		 ORDER BY seq ASC`, sessionID, usageAfter,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("load message_usage: %w", err)

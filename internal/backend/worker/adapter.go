@@ -172,7 +172,7 @@ func RunAgent(ctx context.Context, spec backend.TaskSpec, ch backend.Channel) er
 			}
 		}
 		if len(spec.ResumeHistory) > 0 {
-			if err := json.Unmarshal(spec.ResumeHistory, &history); err != nil {
+			if history, err = session.UnmarshalHistory(spec.ResumeHistory); err != nil {
 				return fmt.Errorf("worker: decode resume history: %w", err)
 			}
 		}
@@ -542,6 +542,18 @@ func (rw *remoteWriter) AppendToolCall(callID, name string, args map[string]any,
 		return err
 	}
 	return rw.s.sendSync(backend.Envelope{Kind: backend.MsgPersistToolCall, Body: body})
+}
+
+func (rw *remoteWriter) AppendCompaction(prefix []llm.Message, kept int) error {
+	raw, err := session.MarshalHistory(prefix)
+	if err != nil {
+		return err
+	}
+	body, err := backend.NewBody(wire.PersistCompaction{Prefix: raw, Kept: kept})
+	if err != nil {
+		return err
+	}
+	return rw.s.sendSync(backend.Envelope{Kind: backend.MsgPersistCompaction, Body: body})
 }
 
 func (s *seam) nextCorr(prefix string) string {
