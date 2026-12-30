@@ -1167,6 +1167,7 @@ func (a *Agent) turn(ctx context.Context, registry *tools.Registry) (bool, error
 	// bounded by maxOverflowRetries.
 	var (
 		events  <-chan llm.Event
+		first   llm.Event
 		release func()
 	)
 	for attempt := 0; ; attempt++ {
@@ -1211,7 +1212,14 @@ func (a *Agent) turn(ctx context.Context, registry *tools.Registry) (bool, error
 
 		events, err = p.Client.Chat(ctx, req)
 		if err == nil {
-			break
+			// A host-proxied client can't fail synchronously: the server's
+			// rejection arrives as the first stream event. Treat that like
+			// a failed Chat so overflow recovery covers isolated backends.
+			first = <-events
+			if first.Type != llm.EventError || first.Error == nil {
+				break
+			}
+			err = first.Error
 		}
 		release()
 
@@ -1242,7 +1250,7 @@ func (a *Agent) turn(ctx context.Context, registry *tools.Registry) (bool, error
 	var usage llm.MessageUsage
 	var finishReason string
 
-	for evt := range events {
+	for evt, ok := first, true; ok; evt, ok = <-events {
 		switch evt.Type {
 		case llm.EventTextDelta:
 			content.WriteString(evt.Text)

@@ -414,8 +414,8 @@ func (s *Session) Telemetry() Telemetry {
 
 // ProviderCatalog projects the host's REAL provider set down to the
 // non-secret []backend.ProviderInfo that crosses the seam in
-// TaskSpec.Providers — names, models and pool only, never endpoint or
-// key. It is the single host-side place this projection is made so
+// TaskSpec.Providers — names, models, pool and token limits, never
+// endpoint or key. It is the single host-side place this projection is made so
 // run, the TUI and the daemon cannot drift on what the worker sees.
 //
 // The ordering is sorted purely for a deterministic, diff-stable
@@ -429,7 +429,14 @@ func (s *Session) Telemetry() Telemetry {
 func ProviderCatalog(providers map[string]*provider.Provider) []backend.ProviderInfo {
 	out := make([]backend.ProviderInfo, 0, len(providers))
 	for name, p := range providers {
-		out = append(out, backend.ProviderInfo{Name: name, Model: p.Model, Pool: p.PoolName})
+		out = append(out, backend.ProviderInfo{
+			Name:             name,
+			Model:            p.Model,
+			Pool:             p.PoolName,
+			ContextWindow:    p.ContextWindow,
+			MaxTokens:        p.MaxTokens,
+			CompactionBudget: p.CompactionBudget,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -1016,25 +1023,25 @@ func (s *Session) serveInference(callCtx context.Context, cancel context.CancelF
 
 	var ir wire.InferenceRequest
 	if err := json.Unmarshal(body, &ir); err != nil {
-		s.sendInferenceError(corr, fmt.Sprintf("decode request: %v", err))
+		s.sendInferenceError(corr, fmt.Errorf("decode request: %w", err))
 		return
 	}
 	p := s.providers[ir.Provider]
 	if p == nil {
-		s.sendInferenceError(corr, fmt.Sprintf("unknown provider %q", ir.Provider))
+		s.sendInferenceError(corr, fmt.Errorf("unknown provider %q", ir.Provider))
 		return
 	}
 
 	release, err := p.Pool.Acquire(callCtx)
 	if err != nil {
-		s.sendInferenceError(corr, fmt.Sprintf("pool: %v", err))
+		s.sendInferenceError(corr, fmt.Errorf("pool: %w", err))
 		return
 	}
 	defer release()
 
 	evCh, err := p.Client.Chat(callCtx, ir.Request)
 	if err != nil {
-		s.sendInferenceError(corr, err.Error())
+		s.sendInferenceError(corr, err)
 		return
 	}
 	for ev := range evCh {
@@ -1051,8 +1058,15 @@ func (s *Session) serveInference(callCtx context.Context, cancel context.CancelF
 	_ = s.send(backend.Envelope{Kind: backend.MsgInferenceDone, Corr: corr})
 }
 
-func (s *Session) sendInferenceError(corr, msg string) {
-	b, err := backend.NewBody(backend.ErrorBody{Message: msg})
+func (s *Session) sendInferenceError(corr string, cause error) {
+	eb := backend.ErrorBody{Message: cause.Error()}
+	var apiErr *llm.APIError
+	if errors.As(cause, &apiErr) {
+		eb.HTTPStatus = apiErr.StatusCode
+		eb.HTTPBody = apiErr.Body
+		eb.RetryAfter = apiErr.RetryAfter
+	}
+	b, err := backend.NewBody(eb)
 	if err != nil {
 		return
 	}
