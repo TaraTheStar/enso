@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
 )
 
 // Backend provisions an isolated box, launches the agent Worker into it
@@ -181,6 +182,12 @@ type ProviderInfo struct {
 	Name  string `json:"name"`
 	Model string `json:"model"`
 	Pool  string `json:"pool,omitempty"`
+
+	// The agent loop, and so compaction, runs in the Worker: without
+	// these it has no window to plan against and never compacts.
+	ContextWindow    int `json:"context_window,omitempty"`
+	MaxTokens        int `json:"max_tokens,omitempty"`
+	CompactionBudget int `json:"compaction_budget,omitempty"`
 }
 
 // IsolationSpec is the box description. Zero value = no isolation
@@ -376,6 +383,12 @@ type EventBody struct {
 // ErrorBody is the payload for MsgWorkerError / MsgInferenceError.
 type ErrorBody struct {
 	Message string `json:"message"`
+
+	// Set when a provider rejected the request over HTTP, so the Worker
+	// can rebuild the *llm.APIError that overflow recovery matches on.
+	HTTPStatus int           `json:"http_status,omitempty"`
+	HTTPBody   string        `json:"http_body,omitempty"`
+	RetryAfter time.Duration `json:"retry_after,omitempty"`
 }
 
 // NewBody marshals v and returns it as a json.RawMessage for Envelope.Body.

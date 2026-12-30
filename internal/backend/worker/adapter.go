@@ -826,7 +826,11 @@ func (s *seam) routeInference(env backend.Envelope) {
 	case backend.MsgInferenceError:
 		var eb backend.ErrorBody
 		_ = json.Unmarshal(env.Body, &eb)
-		stream <- llm.Event{Type: llm.EventError, Error: fmt.Errorf("%s", eb.Message)}
+		var err error = fmt.Errorf("%s", eb.Message)
+		if eb.HTTPStatus != 0 {
+			err = &llm.APIError{StatusCode: eb.HTTPStatus, Body: eb.HTTPBody, RetryAfter: eb.RetryAfter}
+		}
+		stream <- llm.Event{Type: llm.EventError, Error: err}
 		s.dropInflight(env.Corr)
 	}
 }
@@ -1029,6 +1033,9 @@ func buildProviders(spec backend.TaskSpec, s *seam) (map[string]*provider.Provid
 			// endpoint to dial.
 			Pool:             llm.NewPool(1 << 20),
 			PoolName:         p.Pool,
+			ContextWindow:    p.ContextWindow,
+			MaxTokens:        p.MaxTokens,
+			CompactionBudget: p.CompactionBudget,
 			Client:           chanChatClient{s: s, provider: p.Name},
 			IncludeProviders: true,
 		}

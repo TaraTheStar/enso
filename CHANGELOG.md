@@ -8,6 +8,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Auto-compaction fires.** The worker process that runs the agent, on
+  every backend, was never told the provider's `context_window`,
+  `max_tokens` or `compaction_budget`, so it never auto-compacted and
+  `/compact` found nothing to summarise in short conversations. A
+  context-overflow rejection now compacts and retries as intended instead
+  of ending the turn.
+- **A single long turn can be compacted.** History was only ever cut at a
+  user message, so one agentic turn could fill the window with nothing
+  eligible to summarise.
 - **BusyBox `wget` works on https URLs in a sealed box.** The egress proxy
   took its half-closed connection for a disconnect and answered 502 for
   every host. Such requests are also now gated on port 443, the port they

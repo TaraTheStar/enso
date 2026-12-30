@@ -330,8 +330,8 @@ func (a *Agent) publishCompacting(pct int) {
 func (a *Agent) CompactPreview() CompactPreviewResult {
 	a.histMu.Lock()
 	defer a.histMu.Unlock()
-	_, oldStart, oldEnd, ok := compactionBoundary(a.History, a.recentTurnBudget())
-	if !ok || oldEnd-oldStart == 0 {
+	_, oldStart, oldEnd, _, ok := a.compactionPlan()
+	if !ok {
 		return CompactPreviewResult{NothingToDo: true}
 	}
 	older := a.History[oldStart:oldEnd]
@@ -393,7 +393,7 @@ func (a *Agent) forceCompact(ctx context.Context, reason string) (bool, error) {
 func (a *Agent) forceCompactWithSeed(ctx context.Context, reason, seed string) (bool, error) {
 	// Phase 1 — boundary + partition, under the history lock.
 	a.histMu.Lock()
-	systemIdx, oldStart, oldEnd, ok := compactionBoundary(a.History, a.recentTurnBudget())
+	systemIdx, oldStart, oldEnd, carryIdx, ok := a.compactionPlan()
 	if !ok {
 		a.histMu.Unlock()
 		return false, nil
@@ -441,6 +441,10 @@ func (a *Agent) forceCompactWithSeed(ctx context.Context, reason, seed string) (
 		seed = completionAnchor(summarisable)
 	}
 
+	var carried []llm.Message
+	if carryIdx >= 0 {
+		carried = append(carried, a.History[carryIdx])
+	}
 	beforeTokens := llm.Estimate(a.History)
 	gen := a.histGen
 	a.histMu.Unlock()
@@ -465,7 +469,8 @@ func (a *Agent) forceCompactWithSeed(ctx context.Context, reason, seed string) (
 		return false, fmt.Errorf("history changed during summarisation; compaction aborted")
 	}
 
-	// Rebuild History as: [system...] + [pinnedOlder...] + [synth?] + [recent...]
+	// Rebuild History as:
+	// [system...] + [pinnedOlder...] + [synth?] + [carried user?] + [recent...]
 	// Pinned messages go *before* the summary so the model sees their
 	// content first, then a summary of the rest. The summary message
 	// itself is omitted entirely when nothing was summarisable.
@@ -492,6 +497,7 @@ func (a *Agent) forceCompactWithSeed(ctx context.Context, reason, seed string) (
 		}
 		rebuilt = append(rebuilt, synth)
 	}
+	rebuilt = append(rebuilt, carried...)
 	// Recent messages (oldEnd..) — carry their toolMeta entries across.
 	for i := oldEnd; i < len(a.History); i++ {
 		if tm := a.toolMeta[i]; tm != nil {
@@ -758,6 +764,79 @@ func randomNonce() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// compactionPlan picks the block to compact. It starts from the user-turn
+// boundary, then cuts inside the active turn when what would be kept is
+// itself over half the input budget: one agentic turn can fill the window
+// by itself, and a turn boundary alone could never shrink it.
+//
+// carryIdx is the user message of a turn that was cut, or -1. It is
+// summarised with the rest but also kept verbatim, because the model needs
+// the request it is working on and some chat templates reject a prompt
+// with no user message.
+//
+// Caller must hold a.histMu.
+func (a *Agent) compactionPlan() (systemIdx, oldStart, oldEnd, carryIdx int, ok bool) {
+	carryIdx = -1
+	systemIdx, oldStart, oldEnd, ok = compactionBoundary(a.History, a.recentTurnBudget())
+	tailStart := oldEnd
+	if !ok {
+		tailStart = systemIdx + 1
+	}
+	p := a.Provider()
+	budget := a.inputBudget(p, a.effectiveContextWindow(p))
+	if budget > 0 && len(a.History) > 0 && llm.Estimate(a.History[tailStart:]) > budget/2 {
+		if cut := splitTurn(a.History, tailStart, budget/4); cut > 0 {
+			oldStart, oldEnd, ok = systemIdx+1, cut, true
+			if !hasUser(a.History[cut:]) {
+				for i := cut - 1; i >= oldStart; i-- {
+					if a.History[i].Role == "user" {
+						carryIdx = i
+						break
+					}
+				}
+			}
+		}
+	}
+	if !ok {
+		return systemIdx, 0, 0, -1, false
+	}
+	// Re-summarising a lone summary, or the carried request, frees nothing
+	// and would repeat before every model call while over budget.
+	for i := oldStart; i < oldEnd; i++ {
+		if m := a.History[i]; i != carryIdx && !(m.Role == "assistant" && m.Synthetic) {
+			return systemIdx, oldStart, oldEnd, carryIdx, true
+		}
+	}
+	return systemIdx, 0, 0, -1, false
+}
+
+// splitTurn returns the index of the assistant message to keep from,
+// retaining as many trailing exchanges as fit in keep tokens and at least
+// one, or 0 when there is nowhere to cut. Cutting only at an assistant
+// message keeps every tool call with its replies.
+func splitTurn(history []llm.Message, start, keep int) int {
+	cut, used := 0, 0
+	for i := len(history) - 1; i > start; i-- {
+		used += llm.Estimate(history[i : i+1])
+		if cut > 0 && used > keep {
+			break
+		}
+		if history[i].Role == "assistant" && !history[i].Synthetic {
+			cut = i
+		}
+	}
+	return cut
+}
+
+func hasUser(msgs []llm.Message) bool {
+	for _, m := range msgs {
+		if m.Role == "user" {
+			return true
+		}
+	}
+	return false
 }
 
 // compactionBoundary picks indices [oldStart, oldEnd) such that:
