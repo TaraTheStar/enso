@@ -11,6 +11,7 @@ import (
 	"math"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -738,6 +739,12 @@ func New(cfg Config) (*Agent, error) {
 		usageShift = 1
 	}
 
+	// Sessions saved before broken calls were repaired may still hold one.
+	history = slices.Clone(history)
+	for i := range history {
+		history[i].ToolCalls, _ = repairToolCalls(history[i].ToolCalls)
+	}
+
 	defaultProvider := cfg.Providers[defaultName]
 
 	pruneCfg := cfg.PruneCfg
@@ -1302,6 +1309,7 @@ func (a *Agent) turn(ctx context.Context, registry *tools.Registry) (bool, error
 		}
 	}
 
+	toolCalls, broken := repairToolCalls(toolCalls)
 	asst := llm.Message{Role: "assistant", Content: contentStr}
 	if len(toolCalls) > 0 {
 		asst.ToolCalls = toolCalls
@@ -1351,10 +1359,23 @@ func (a *Agent) turn(ctx context.Context, registry *tools.Registry) (bool, error
 		return false, nil
 	}
 
-	// Tool calls = healthy progress; clear any accumulated recovery budget.
-	a.recoverAttempts = 0
-	for _, tc := range toolCalls {
-		out, parts, meta := a.executeToolCall(ctx, registry, tc)
+	cutOff := len(broken) > 0 && (finishReason == llm.FinishLength ||
+		finishReason == llm.FinishRepetition || finishReason == llm.FinishStall)
+	if !cutOff {
+		// Tool calls = healthy progress; clear any accumulated recovery budget.
+		a.recoverAttempts = 0
+	}
+	for i, tc := range toolCalls {
+		var (
+			out   string
+			parts []llm.MessagePart
+			meta  tools.ResultMeta
+		)
+		if b, bad := broken[i]; bad {
+			out = b.toolReply(tc.Function.Name, cutOff)
+		} else {
+			out, parts, meta = a.executeToolCall(ctx, registry, tc)
+		}
 		a.appendToolMessage(llm.Message{
 			Role:       "tool",
 			Name:       tc.Function.Name,
@@ -1363,8 +1384,58 @@ func (a *Agent) turn(ctx context.Context, registry *tools.Registry) (bool, error
 			Parts:      parts,
 		}, meta)
 	}
+	if cutOff && p.AutoRecover {
+		if a.recoverAttempts >= p.MaxRecoverAttempts {
+			a.recoverAttempts = 0
+			a.Bus.Publish(bus.Event{
+				Type:    bus.EventError,
+				Payload: fmt.Errorf("model's tool calls kept getting cut off after %d recovery attempt(s) — stopping; ask for smaller steps or raise max_tokens", p.MaxRecoverAttempts),
+			})
+			return false, nil
+		}
+		a.recoverAttempts++
+		a.publishRecovery("tool call was cut off before it finished — retrying", p)
+	}
 
 	return true, nil
+}
+
+// brokenCall describes a tool call whose arguments weren't a JSON object.
+type brokenCall struct {
+	size int
+	err  error
+}
+
+func (b brokenCall) toolReply(name string, cutOff bool) string {
+	if cutOff {
+		return fmt.Sprintf("error: this %s call was cut off after %d characters, before it was complete, so it was not run. Do not send it again as it was. Keep the call short; build long content up in a file over several smaller calls.", name, b.size)
+	}
+	return fmt.Sprintf("error: parse arguments: %v", b.err)
+}
+
+// repairToolCalls replaces arguments that aren't a JSON object with an
+// empty one and reports which calls it touched. Servers parse the arguments
+// of every call in the history, so keeping one broken call would make them
+// reject every later request in the session.
+func repairToolCalls(calls []llm.ToolCall) ([]llm.ToolCall, map[int]brokenCall) {
+	var broken map[int]brokenCall
+	for i, tc := range calls {
+		if tc.Function.Arguments == "" {
+			continue
+		}
+		var args map[string]any
+		err := json.Unmarshal([]byte(tc.Function.Arguments), &args)
+		if err == nil {
+			continue
+		}
+		if broken == nil {
+			broken = map[int]brokenCall{}
+			calls = slices.Clone(calls)
+		}
+		broken[i] = brokenCall{size: len(tc.Function.Arguments), err: err}
+		calls[i].Function.Arguments = "{}"
+	}
+	return calls, broken
 }
 
 // maybeRecover decides what to do when a turn ended in truncation, a

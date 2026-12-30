@@ -414,8 +414,8 @@ func (s *Session) Telemetry() Telemetry {
 
 // ProviderCatalog projects the host's REAL provider set down to the
 // non-secret []backend.ProviderInfo that crosses the seam in
-// TaskSpec.Providers — names, models, pool and token limits, never
-// endpoint or key. It is the single host-side place this projection is made so
+// TaskSpec.Providers — everything the agent loop reads, never endpoint
+// or key. It is the single host-side place this projection is made so
 // run, the TUI and the daemon cannot drift on what the worker sees.
 //
 // The ordering is sorted purely for a deterministic, diff-stable
@@ -436,6 +436,13 @@ func ProviderCatalog(providers map[string]*provider.Provider) []backend.Provider
 			ContextWindow:    p.ContextWindow,
 			MaxTokens:        p.MaxTokens,
 			CompactionBudget: p.CompactionBudget,
+
+			Sampler:            backend.SamplerInfo(p.Sampler),
+			AutoRecover:        p.AutoRecover,
+			MaxRecoverAttempts: p.MaxRecoverAttempts,
+			Description:        p.Description,
+			PoolSwapCost:       p.PoolSwapCost,
+			IncludeProviders:   p.IncludeProviders,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

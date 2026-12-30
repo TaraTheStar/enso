@@ -1049,7 +1049,13 @@ func buildProviders(spec backend.TaskSpec, s *seam) (map[string]*provider.Provid
 			MaxTokens:        p.MaxTokens,
 			CompactionBudget: p.CompactionBudget,
 			Client:           chanChatClient{s: s, provider: p.Name},
-			IncludeProviders: true,
+
+			Sampler:            config.SamplerConfig(p.Sampler),
+			AutoRecover:        p.AutoRecover,
+			MaxRecoverAttempts: p.MaxRecoverAttempts,
+			Description:        p.Description,
+			PoolSwapCost:       p.PoolSwapCost,
+			IncludeProviders:   p.IncludeProviders,
 		}
 	}
 	return out, nil
