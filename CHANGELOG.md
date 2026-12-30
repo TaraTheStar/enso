@@ -6,14 +6,21 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v2.14.0] - 2026-12-30
+
 ### Added
 
 - **Compactions are saved with the session.** Resuming or forking a
   compacted session continues from its summary and recent messages instead
   of the full history, which could start over the context limit and need
   summarising again. The full history is kept, so scrollback, transcripts,
-  search and `/rewind` are unchanged. This upgrades the session database;
-  older versions of ensō will refuse to open it.
+  search and `/rewind` are unchanged.
+
+### Changed
+
+- **The session database is upgraded on first launch.** v2.13.5 refuses to
+  open it afterwards, and earlier versions open it but ignore saved
+  compactions. Copy `~/.local/share/enso/` first if you may want to go back.
 
 ### Fixed
 
@@ -29,6 +36,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A single long turn can be compacted.** History was only ever cut at a
   user message, so one agentic turn could fill the window with nothing
   eligible to summarise.
+- **Token usage stays on the right message after a resume** in sessions
+  that used sub-agents.
 - **BusyBox `wget` works on https URLs in a sealed box.** The egress proxy
   took its half-closed connection for a disconnect and answered 502 for
   every host. Such requests are also now gated on port 443, the port they
@@ -903,6 +912,7 @@ First public release.
 - **Session persistence to SQLite** with crash-safe resume.
 - **Pluggable LSP integration**; `gopls` wired in by default.
 - **`enso config` and `enso version` subcommands** (version reports build
+[v2.14.0]: https://github.com/TaraTheStar/enso/compare/v2.13.5...v2.14.0
   info for `go install` and a `git describe` string for `make build`).
 - **First-run welcome flow** plus friendlier transport-level error messages.
 - **Hugo documentation site** (`docs/`) published to GitHub Pages.
