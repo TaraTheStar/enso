@@ -6,6 +6,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v2.14.1] - 2026-12-30
+
 ### Fixed
 
 - **A cut-off tool call no longer breaks the session.** When a response hit
@@ -17,7 +19,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **All provider settings reach the agent.** `[providers.X.sampler]`,
   `[providers.X.generation]` recovery, `description`, a pool's `swap_cost`
   and `include_providers = false` were read but never passed to the worker,
-  so they had no effect.
+  so they had no effect. If your config sets any of these, expect the model
+  to behave differently after upgrading.
 
 ## [v2.14.0] - 2026-12-30
 
@@ -934,6 +937,7 @@ First public release.
 - **Private vulnerability reporting** via GitHub Security Advisories (see
   [`SECURITY.md`](SECURITY.md)).
 
+[v2.14.1]: https://github.com/TaraTheStar/enso/compare/v2.14.0...v2.14.1
 [v2.14.0]: https://github.com/TaraTheStar/enso/compare/v2.13.5...v2.14.0
 [v2.13.5]: https://github.com/TaraTheStar/enso/compare/v2.13.4...v2.13.5
 [v2.13.4]: https://github.com/TaraTheStar/enso/compare/v2.13.3...v2.13.4
