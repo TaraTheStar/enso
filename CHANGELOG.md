@@ -912,7 +912,6 @@ First public release.
 - **Session persistence to SQLite** with crash-safe resume.
 - **Pluggable LSP integration**; `gopls` wired in by default.
 - **`enso config` and `enso version` subcommands** (version reports build
-[v2.14.0]: https://github.com/TaraTheStar/enso/compare/v2.13.5...v2.14.0
   info for `go install` and a `git describe` string for `make build`).
 - **First-run welcome flow** plus friendlier transport-level error messages.
 - **Hugo documentation site** (`docs/`) published to GitHub Pages.
@@ -922,6 +921,7 @@ First public release.
 - **Private vulnerability reporting** via GitHub Security Advisories (see
   [`SECURITY.md`](SECURITY.md)).
 
+[v2.14.0]: https://github.com/TaraTheStar/enso/compare/v2.13.5...v2.14.0
 [v2.13.5]: https://github.com/TaraTheStar/enso/compare/v2.13.4...v2.13.5
 [v2.13.4]: https://github.com/TaraTheStar/enso/compare/v2.13.3...v2.13.4
 [v2.13.3]: https://github.com/TaraTheStar/enso/compare/v2.13.2...v2.13.3
