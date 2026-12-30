@@ -6,6 +6,19 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A cut-off tool call no longer breaks the session.** When a response hit
+  the output limit in the middle of a tool call, the incomplete JSON was
+  saved and the server rejected every later request with HTTP 500. The model
+  is now told the call was cut off and to use smaller steps, and ensō stops
+  if it keeps happening. Sessions already stuck this way work again when
+  resumed.
+- **All provider settings reach the agent.** `[providers.X.sampler]`,
+  `[providers.X.generation]` recovery, `description`, a pool's `swap_cost`
+  and `include_providers = false` were read but never passed to the worker,
+  so they had no effect.
+
 ## [v2.14.0] - 2026-12-30
 
 ### Added

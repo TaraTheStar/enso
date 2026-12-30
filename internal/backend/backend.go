@@ -183,11 +183,33 @@ type ProviderInfo struct {
 	Model string `json:"model"`
 	Pool  string `json:"pool,omitempty"`
 
-	// The agent loop, and so compaction, runs in the Worker: without
-	// these it has no window to plan against and never compacts.
+	// The agent loop runs in the Worker, so every setting it reads has to
+	// travel. Without these three it has no window to plan against and
+	// never compacts.
 	ContextWindow    int `json:"context_window,omitempty"`
 	MaxTokens        int `json:"max_tokens,omitempty"`
 	CompactionBudget int `json:"compaction_budget,omitempty"`
+
+	Sampler            SamplerInfo `json:"sampler,omitzero"`
+	AutoRecover        bool        `json:"auto_recover,omitempty"`
+	MaxRecoverAttempts int         `json:"max_recover_attempts,omitempty"`
+
+	// Prompt material for the "## Available models" section.
+	Description      string `json:"description,omitempty"`
+	PoolSwapCost     string `json:"pool_swap_cost,omitempty"`
+	IncludeProviders bool   `json:"include_providers,omitempty"`
+}
+
+// SamplerInfo has the fields of config.SamplerConfig, so the two convert
+// directly; this package can't import config.
+type SamplerInfo struct {
+	Temperature       float64 `json:"temperature,omitempty"`
+	TopK              int     `json:"top_k,omitempty"`
+	TopP              float64 `json:"top_p,omitempty"`
+	MinP              float64 `json:"min_p,omitempty"`
+	PresencePenalty   float64 `json:"presence_penalty,omitempty"`
+	FrequencyPenalty  float64 `json:"frequency_penalty,omitempty"`
+	RepetitionPenalty float64 `json:"repetition_penalty,omitempty"`
 }
 
 // IsolationSpec is the box description. Zero value = no isolation
