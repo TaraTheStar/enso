@@ -26,12 +26,11 @@ import (
 //
 // It deliberately needs no internet: a host httptest upstream stands in
 // for "the outside", reached from the guest only as the proxy's
-// allowlisted target. Environment limits (no limactl, no /dev/kvm,
-// image download / first boot too slow, no curl/iptables in the guest)
-// SKIP rather than false-fail — the policy itself is unit-tested; only
-// the real-VM data path needs this host. A genuine seal regression
-// (uncontrolled egress succeeds, or an allowed target is blocked)
-// still FAILS.
+// allowlisted target. A host that can't boot the VM (no limactl, no
+// /dev/kvm, image download / first boot too slow) SKIPS rather than
+// false-fails — the policy itself is unit-tested; only the real-VM data
+// path needs this host. Once the VM is up nothing skips: enso provisions
+// the guest, so a missing tool or a seal that won't apply is a regression.
 func TestSealedGuestEgress_RealVM(t *testing.T) {
 	if testing.Short() {
 		t.Skip("boots a real Lima VM; skipped in -short")
@@ -90,51 +89,49 @@ func TestSealedGuestEgress_RealVM(t *testing.T) {
 	defer pr.Close()
 	pr.AllowConfigured(upHost) // operator-config entry (loopback upstream needs the denylist opt-out); everything else stays denied
 
-	// Apply the real guest firewall with this proxy, exactly as Start
-	// does (gateway-translated URL → the firewall opens that host:port).
-	if err := sealGuestEgress(ctx, limactl, name, guestProxyURL(pr.ProxyURL())); err != nil {
-		t.Skipf("could not seal guest (no iptables/curl in this image?): %v", err)
-	}
-
-	// curl is the data-path probe; a guest image without it can't
-	// exercise this (skip, don't false-pass step 1 on a curl error).
-	if out, err := exec.CommandContext(ctx, limactl, "shell", name, "sh", "-c", "command -v curl").CombinedOutput(); err != nil {
-		t.Skipf("no curl in the guest image: %v\n%s", err, out)
-	}
-
 	_, proxyPort, _ := net.SplitHostPort(strings.TrimPrefix(pr.ProxyURL(), "http://"))
 	_, upPort, _ := net.SplitHostPort(upHost)
-	if upPort == proxyPort {
-		t.Skip("degenerate ephemeral port collision (upstream == proxy); rerun")
-	}
 	gwProxy := "http://" + limaHostGateway + ":" + proxyPort // 192.168.5.2:NNNN
+	direct := "http://" + limaHostGateway + ":" + upPort + "/"
 
-	guestCurl := func(args ...string) (string, error) {
-		cctx, ccancel := context.WithTimeout(context.Background(), 45*time.Second)
+	// BusyBox wget: it is part of the base image, unlike curl. An empty
+	// proxy means a direct connection.
+	fetch := func(proxy, url string) (string, error) {
+		cctx, ccancel := context.WithTimeout(ctx, 45*time.Second)
 		defer ccancel()
-		full := append([]string{"shell", name, "curl", "-s", "-S", "--max-time", "10"}, args...)
-		out, err := exec.CommandContext(cctx, limactl, full...).CombinedOutput()
+		out, err := exec.CommandContext(cctx, limactl, "shell", "--workdir", "/", name,
+			"env", "http_proxy="+proxy, "wget", "-q", "-T", "10", "-O", "-", url).CombinedOutput()
 		return string(out), err
 	}
 
-	// 1. UNCONTROLLED egress is blocked: a direct connection to the
-	//    host (gateway) on a NON-proxy port — bypassing the proxy —
-	//    must be REJECTed by the guest firewall. (The upstream port is
-	//    not the allowed proxy port.)
-	if out, err := guestCurl("http://" + limaHostGateway + ":" + upPort + "/"); err == nil && strings.Contains(out, "EGRESS-OK") {
-		t.Fatalf("UNCONTROLLED direct egress must be blocked by the seal, but it reached upstream: %q", out)
+	// Control: before the seal the guest reaches the upstream directly.
+	// Without this, step 1 would pass on any broken probe.
+	if out, err := fetch("", direct); err != nil || !strings.Contains(out, "EGRESS-OK") {
+		t.Fatalf("unsealed guest must reach the upstream directly; err=%v out=%q", err, out)
+	}
+
+	// Apply the real guest firewall with this proxy, exactly as Start
+	// does (gateway-translated URL → the firewall opens that host:port).
+	if err := sealGuestEgress(ctx, limactl, name, guestProxyURL(pr.ProxyURL())); err != nil {
+		t.Fatalf("seal guest: %v", err)
+	}
+
+	// 1. UNCONTROLLED egress is blocked: the same direct connection, on
+	//    a NON-proxy port, must now be REJECTed by the guest firewall.
+	if out, err := fetch("", direct); err == nil || strings.Contains(out, "EGRESS-OK") {
+		t.Fatalf("UNCONTROLLED direct egress must be blocked by the seal; err=%v out=%q", err, out)
 	}
 
 	// 2. Allowed target THROUGH the proxy succeeds: proves the box's
 	//    one sanctioned route out works end-to-end over slirp.
-	if out, err := guestCurl("-x", gwProxy, "http://"+upHost+"/"); err != nil || !strings.Contains(out, "EGRESS-OK") {
+	if out, err := fetch(gwProxy, "http://"+upHost+"/"); err != nil || !strings.Contains(out, "EGRESS-OK") {
 		t.Fatalf("allowlisted egress via the proxy must succeed; err=%v out=%q", err, out)
 	}
 
 	// 3. A non-allowlisted target through the proxy is refused (403):
 	//    the proxy is a policy gate, not an open relay.
-	if out, _ := guestCurl("-x", gwProxy, "http://198.51.100.7:80/"); strings.Contains(out, "EGRESS-OK") {
-		t.Fatalf("non-allowlisted egress must NOT succeed through the proxy; out=%q", out)
+	if out, err := fetch(gwProxy, "http://198.51.100.7:80/"); err == nil || !strings.Contains(out, "403") {
+		t.Fatalf("non-allowlisted egress must be refused with 403; err=%v out=%q", err, out)
 	}
 }
 
