@@ -65,6 +65,13 @@ type PersistMessageUsage struct {
 	AgentID string           `json:"agent_id,omitempty"`
 }
 
+// PersistCompaction is the body of MsgPersistCompaction: mirrors
+// session.Writer.AppendCompaction. Prefix is session.MarshalHistory output.
+type PersistCompaction struct {
+	Prefix json.RawMessage `json:"prefix"`
+	Kept   int             `json:"kept"`
+}
+
 // LLMEvent is the serializable form of llm.Event, whose Error is an
 // `error` (not JSON-safe) and whose Type is an unexported-friendly int.
 // It is the body of a MsgInferenceEvent.

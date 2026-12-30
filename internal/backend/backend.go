@@ -117,7 +117,7 @@ type TaskSpec struct {
 	// the input stream stays open for follow-up messages (TUI, daemon).
 	Interactive bool `json:"interactive,omitempty"`
 
-	// ResumeHistory is an opaque, pre-serialized []llm.Message for
+	// ResumeHistory is an opaque session.MarshalHistory payload for
 	// resumption. Opaque on purpose: this package stays stdlib-only and
 	// at the bottom of the import graph. The worker-side adapter owns
 	// the typed (de)serialization. Nil = fresh system prompt.
@@ -327,6 +327,7 @@ const (
 	MsgPersistMessage      MsgKind = "persist_message"       // worker -> host (wire.PersistMessage)
 	MsgPersistMessageUsage MsgKind = "persist_message_usage" // worker -> host (wire.PersistMessageUsage)
 	MsgPersistToolCall     MsgKind = "persist_tool_call"     // worker -> host (wire.PersistToolCall)
+	MsgPersistCompaction   MsgKind = "persist_compaction"    // worker -> host (wire.PersistCompaction)
 
 	// MsgCheckpoint signals a per-turn workspace checkpoint for /rewind on
 	// an ISOLATED backend, whose agent FS is the overlay's `merged` dir on

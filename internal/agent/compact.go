@@ -443,7 +443,10 @@ func (a *Agent) forceCompactWithSeed(ctx context.Context, reason, seed string) (
 
 	var carried []llm.Message
 	if carryIdx >= 0 {
-		carried = append(carried, a.History[carryIdx])
+		// Synthetic: this copy has no row of its own in the session store.
+		m := a.History[carryIdx]
+		m.Synthetic = true
+		carried = append(carried, m)
 	}
 	beforeTokens := llm.Estimate(a.History)
 	gen := a.histGen
@@ -498,12 +501,29 @@ func (a *Agent) forceCompactWithSeed(ctx context.Context, reason, seed string) (
 		rebuilt = append(rebuilt, synth)
 	}
 	rebuilt = append(rebuilt, carried...)
+	// A request carried by an earlier compaction can lead the recent block;
+	// it belongs to the stored prefix, since only that knows about it.
+	prefixEnd := len(rebuilt)
+	if m := a.History[oldEnd:]; len(m) > 0 && m[0].Role == "user" && m[0].Synthetic {
+		prefixEnd++
+	}
+	kept := 0
 	// Recent messages (oldEnd..) — carry their toolMeta entries across.
 	for i := oldEnd; i < len(a.History); i++ {
 		if tm := a.toolMeta[i]; tm != nil {
 			newMeta[len(rebuilt)] = tm
 		}
+		if !a.History[i].Synthetic {
+			kept++
+		}
 		rebuilt = append(rebuilt, a.History[i])
+	}
+	// Sub-agents aren't resumed, so theirs isn't stored. Best-effort: on
+	// failure a resume just starts from more history.
+	if a.Writer != nil && a.AgentCtx.AgentID == "" {
+		if err := a.Writer.AppendCompaction(rebuilt[systemIdx+1:prefixEnd], kept); err != nil {
+			a.AgentCtx.Logger.Error("session: append compaction", "err", err)
+		}
 	}
 
 	a.History = rebuilt

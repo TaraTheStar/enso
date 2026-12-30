@@ -169,7 +169,7 @@ func runViaBackend(b backend.Backend, isol backend.IsolationSpec, bopts []host.O
 			if lerr != nil {
 				return fmt.Errorf("resume %s: %w", sessionID, lerr)
 			}
-			if rh, mErr := json.Marshal(resumed.History); mErr == nil {
+			if rh, mErr := session.MarshalHistory(resumed.History); mErr == nil {
 				spec.ResumeHistory = rh
 			}
 			if len(resumed.MessageUsage) > 0 {

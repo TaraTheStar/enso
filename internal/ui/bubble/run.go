@@ -259,7 +259,7 @@ func runTUIViaBackend(b backend.Backend, isol backend.IsolationSpec, bopts []hos
 			_ = writer.MarkInterrupted(false)
 		}
 		if resumed != nil {
-			if rh, mErr := json.Marshal(resumed.History); mErr == nil {
+			if rh, mErr := session.MarshalHistory(resumed.History); mErr == nil {
 				spec.ResumeHistory = rh
 			}
 			if len(resumed.MessageUsage) > 0 {
@@ -313,7 +313,7 @@ func runTUIViaBackend(b backend.Backend, isol backend.IsolationSpec, bopts []hos
 
 	printStartupBanner(provider, cfg, writer)
 	if resumed != nil {
-		replayHistory(resumed.History)
+		replayHistory(resumed.Transcript)
 		if resumed.Interrupted {
 			fmt.Println(noticeStyle.Render("(resumed: previous turn was interrupted; tool calls auto-recovered)"))
 		}
